@@ -333,6 +333,22 @@ Isi env di secrets hosting, bukan di repo: minimal `INTERNAL_API_KEY` dan `APP_E
 
 Deploy dan pengisian secret produksi dikerjakan manusia.
 
+### Deploy ke Hugging Face Spaces (Docker, tanpa kartu)
+
+Repo punya `Dockerfile` (port 7860, pengguna non-root). Langkah singkatnya:
+
+1. Buat akun di huggingface.co, lalu **New Space**: SDK **Docker**, template **Blank**, hardware **CPU basic (gratis)**.
+2. Di Space itu, **Settings → Variables and secrets**, isi sebagai **Secret**: `INTERNAL_API_KEY`, `AI_API_KEY`, dan `GEMINI_API_KEY` (bila ada); sebagai **Variable**: `APP_ENV` (`development` untuk demo Swagger, `production` setelahnya).
+3. Space membaca metadata dari awal `README.md`, jadi pakai branch `hf-space` (README yang sama dengan tambahan metadata) dan kirim ke Space:
+   ```bash
+   git remote add space https://huggingface.co/spaces/<akun>/<nama-space>
+   git push space hf-space:main
+   ```
+   Saat diminta kata sandi, tempel **Access Token** HF (Settings → Access Tokens, izin *Write*), bukan kata sandi akun.
+4. Tunggu build selesai (beberapa menit). Alamatnya `https://<akun>-<nama-space>.hf.space`; cek `/health`.
+
+Space gratis tertidur bila lama tidak dipakai dan bangun lagi saat ada permintaan (Express memanggil `/health` tiap 10 menit, jadi biasanya tetap hangat).
+
 ### Alamat layanan online
 
 Alamat belum ada karena layanan belum dideploy, dan alamatnya baru diketahui setelah hosting (mis. Hugging Face Spaces atau Render) membuatkannya. Urutannya:
