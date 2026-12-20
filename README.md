@@ -1,3 +1,10 @@
+---
+title: Boja AE
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Boja AE: layanan FastAPI untuk Tanya AI
 
 Layanan internal yang dipanggil Express (repo FS), tidak pernah langsung oleh browser. Isinya:
