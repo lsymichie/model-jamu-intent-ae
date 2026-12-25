@@ -310,7 +310,7 @@ curl -X POST http://127.0.0.1:8000/ask \
 # 200 {"intent","skor","jawaban","sumber","status":"ok"|"template"|"ditolak","model","template_guard"}
 ```
 
-Kode error: `401` kunci salah atau tidak ada · `413` body lebih dari 2 MB (`PAYLOAD_TOO_LARGE`) · `422` input tidak sah (teks kosong atau lebih dari 500 huruf, `data_resep` atau konteks berisi resep di `/ask`) · `429 AI_QUOTA` · `504 AI_TIMEOUT` · `502 AI_ERROR` (tiga terakhir hanya `/ask`).
+Kode error: `401` kunci salah atau tidak ada · `413` body lebih dari 2 MB (`PAYLOAD_TOO_LARGE`) · `422` input tidak sah (teks kosong atau lebih dari 500 huruf, `data_resep` atau konteks berisi resep di `/ask`) · `429 AI_QUOTA` (`/ask`, `/explain`, `/insight`) · `504 AI_TIMEOUT` dan `502 AI_ERROR` (hanya `/ask`, saat LLM gagal dan `konteks` kosong sehingga template tidak bisa dibuat).
 
 ## Tes
 
@@ -333,28 +333,23 @@ Isi env di secrets hosting, bukan di repo: minimal `INTERNAL_API_KEY` dan `APP_E
 
 Deploy dan pengisian secret produksi dikerjakan manusia.
 
-### Deploy ke Hugging Face Spaces (Docker, tanpa kartu)
+### Hosting yang sudah dicoba (Desember 2026)
 
-Repo punya `Dockerfile` (port 7860, pengguna non-root). Langkah singkatnya:
+| Hosting | Hasil |
+|---|---|
+| Render (Free) | Bisa dipakai, tetapi akun harus diverifikasi dengan kartu. Pengaturan: build `pip install -r requirements.txt`, start command di atas, env `PYTHON_VERSION=3.13.5` |
+| Hugging Face Spaces (Docker) | Sekarang berbayar, jadi tidak dipakai |
+| Koyeb | Pendaftaran baru ditutup |
+| Laptop + ngrok | Cadangan untuk uji kontrak dan demo: `uvicorn main:app --host 127.0.0.1 --port 8000`, lalu `ngrok http --url=<domain-statis> 8000`. Alamat hanya hidup selama laptop dan ngrok menyala |
 
-1. Buat akun di huggingface.co, lalu **New Space**: SDK **Docker**, template **Blank**, hardware **CPU basic (gratis)**.
-2. Di Space itu, **Settings → Variables and secrets**, isi sebagai **Secret**: `INTERNAL_API_KEY`, `AI_API_KEY`, dan `GEMINI_API_KEY` (bila ada); sebagai **Variable**: `APP_ENV` (`development` untuk demo Swagger, `production` setelahnya).
-3. Space membaca metadata dari awal `README.md`, jadi pakai branch `hf-space` (README yang sama dengan tambahan metadata) dan kirim ke Space:
-   ```bash
-   git remote add space https://huggingface.co/spaces/<akun>/<nama-space>
-   git push space hf-space:main
-   ```
-   Saat diminta kata sandi, tempel **Access Token** HF (Settings → Access Tokens, izin *Write*), bukan kata sandi akun.
-4. Tunggu build selesai (beberapa menit). Alamatnya `https://<akun>-<nama-space>.hf.space`; cek `/health`.
-
-Space gratis tertidur bila lama tidak dipakai dan bangun lagi saat ada permintaan (Express memanggil `/health` tiap 10 menit, jadi biasanya tetap hangat).
+`Dockerfile` (port 7860, pengguna non-root) tetap ada untuk hosting yang menjalankan container. Image-nya belum pernah dibangun dan diuji.
 
 ### Alamat layanan online
 
-Alamat belum ada karena layanan belum dideploy, dan alamatnya baru diketahui setelah hosting (mis. Hugging Face Spaces atau Render) membuatkannya. Urutannya:
+Alamat belum ada karena layanan belum dideploy, dan alamatnya baru diketahui setelah hosting (mis. Render) membuatkannya. Urutannya:
 
 1. Deploy repo ini dengan start command di atas dan isi secrets di hosting.
-2. Hosting memberi alamat, misalnya `https://<nama-layanan>.hf.space`.
+2. Hosting memberi alamat, misalnya `https://<nama-layanan>.onrender.com`.
 3. Isi alamat itu di tabel di bawah, ganti `<alamat>`, lalu commit.
 4. Beri alamat yang sama ke FS untuk dipakai Express memanggil layanan ini (bersama `ML_INTERNAL_KEY`).
 

@@ -1,5 +1,5 @@
-# For Hugging Face Spaces (Docker) or any host that runs a container.
-# Spaces expects the app on port 7860 and a non-root user with uid 1000.
+# For any host that runs a container (image not built or tested yet).
+# Port 7860 and a non-root user with uid 1000 (what Hugging Face Spaces expected; harmless elsewhere).
 FROM python:3.13-slim
 
 RUN useradd -m -u 1000 user
