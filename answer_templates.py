@@ -1,8 +1,10 @@
+import math
 import re
 from decimal import Decimal
 
 # Fallback answers built from the konteks alone, with no LLM. Every value printed here
-# comes from the konteks, so these answers always pass find_foreign_numbers().
+# comes from the konteks, so these answers always pass find_foreign_numbers(). The one exception
+# is the saran template, which prints days of stock as whole days, like the Beranda does.
 #
 # The inside of each konteks field is decided by Express (it is the JSON of the existing
 # endpoints), so the templates describe it generically: "label: value, label: value".
@@ -141,11 +143,73 @@ def sources_from_konteks(konteks):
   return sources
 
 
+# Express saran rows (ai.repo.js buildKonteksProduksi + calculateSaran) get one sentence per
+# product, the same words as the Beranda, instead of "label: value". The settings are left out:
+# they are noise in an answer and Express redacts parts of them.
+SARAN_KEYS = {"status", "perlu", "isi"}
+STATUS_LABELS = {
+  "segera": "Segera dibuat", "perlu": "Perlu dibuat", "aman": "Aman", "lebih": "Kebanyakan",
+  "rencana": "Sudah direncanakan", "belum": "Belum bisa diperkirakan", "belum-hitung": "Isi gudang belum dihitung",
+}
+STATUS_ORDER = ["segera", "perlu", "belum-hitung", "belum", "rencana", "aman", "lebih"]
+SARAN_HEADER = "Ini saran produksi yang tercatat di aplikasi:"
+
+
+def is_saran_rows(value):
+  return (isinstance(value, list) and value
+          and all(isinstance(item, dict) and SARAN_KEYS <= item.keys() for item in value))
+
+
+def start_phrase(days):
+  if not isinstance(days, (int, float)):
+    return ""
+  if days < 0:
+    return ", sebaiknya mulai sekarang"
+  if days == 0:
+    return ", mulai hari ini"
+  return f", mulai paling lambat {format_value(days)} hari lagi"
+
+
+def saran_sentence(row, show_name):
+  status = row.get("status")
+  parts = [STATUS_LABELS.get(status, str(status))]
+  if status not in ("belum", "belum-hitung") and isinstance(row.get("isi"), (int, float)):
+    stock = f"Isi gudang {format_value(row['isi'])} sachet"
+    if isinstance(row.get("cukupHari"), (int, float)):
+      # whole days like the Beranda ("cukup ±8 hari"): the one number derived here
+      stock += f", cukup ±{format_value(math.floor(row['cukupHari']))} hari"
+    parts.append(stock)
+  if status in ("segera", "perlu") and isinstance(row.get("perlu"), (int, float)) and row["perlu"] > 0:
+    parts.append(f"perlu dibuat {format_value(row['perlu'])} sachet{start_phrase(row.get('mulaiDalamHari'))}")
+  elif status in ("aman", "rencana", "lebih"):
+    parts.append("Belum perlu dibuat")
+  sentence = ". ".join(part[0].upper() + part[1:] if i else part for i, part in enumerate(parts)) + "."
+  name = row.get("nama")
+  # Express redacts ingredient words even inside product names ("Jamu [bahan] Asam") and already
+  # starts the answer with the real name when one product was asked about.
+  if show_name and name:
+    return f"{name}: {sentence}"
+  return sentence
+
+
+def build_saran_answer(rows):
+  ordered = sorted(rows, key=lambda r: STATUS_ORDER.index(r["status"]) if r.get("status") in STATUS_ORDER else len(STATUS_ORDER))
+  single = len(rows) == 1
+  show_name = not (single and "[" in str(rows[0].get("nama", "")))
+  lines = [f"• {saran_sentence(r, show_name)}" for r in ordered[:MAX_ITEMS]]
+  if len(rows) > MAX_ITEMS:
+    lines.append("• Masih ada racikan lain, lihat di Beranda.")  # no count: it would be a new number
+  return f"{SARAN_HEADER}\n" + "\n".join(lines) + f"\n\n{FOOTER}"
+
+
 def build_template_answer(intent, konteks):
   """(jawaban, sumber) built only from the konteks."""
   konteks = konteks or {}
   if not has_data(konteks):
     return EMPTY_ANSWER, []
+
+  if is_saran_rows(konteks.get("saran")):
+    return build_saran_answer(konteks["saran"]), sources_from_konteks(konteks)
 
   lines = []
   for key, value in konteks.items():
