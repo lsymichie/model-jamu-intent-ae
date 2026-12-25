@@ -143,16 +143,24 @@ def sources_from_konteks(konteks):
   return sources
 
 
-# Express saran rows (ai.repo.js buildKonteksProduksi + calculateSaran) get one sentence per
-# product, the same words as the Beranda, instead of "label: value". The settings are left out:
-# they are noise in an answer and Express redacts parts of them.
+# Express saran rows (ai.repo.js buildKonteksProduksi + calculateSaran) and business rows
+# (buildKonteksBisnis) get a direct answer to the question, in the Beranda's words, instead of
+# "label: value". The settings are left out: they are noise in an answer and Express redacts
+# parts of them. The only numbers made here are whole days of stock ("cukup ±5 hari", like the
+# Beranda) and, for business, per-customer counts and sums: both computed by code, never by the LLM.
 SARAN_KEYS = {"status", "perlu", "isi"}
 STATUS_LABELS = {
-  "segera": "Segera dibuat", "perlu": "Perlu dibuat", "aman": "Aman", "lebih": "Kebanyakan",
+  "segera": "Segera", "perlu": "Perlu", "aman": "Aman", "lebih": "Kebanyakan",
   "rencana": "Sudah direncanakan", "belum": "Belum bisa diperkirakan", "belum-hitung": "Isi gudang belum dihitung",
 }
-STATUS_ORDER = ["segera", "perlu", "belum-hitung", "belum", "rencana", "aman", "lebih"]
-SARAN_HEADER = "Ini saran produksi yang tercatat di aplikasi:"
+TODO_STATUSES = ("segera", "perlu")
+SHORT_NOTE = "(Rangkuman otomatis dari data aplikasi.)"
+LIST_WORDS = ("racikan apa", "racikan mana", "produk apa", "produk mana", "apa saja", "apa yang", "mana yang", "yang mana")
+TOP_WORDS = ("terbanyak", "paling banyak", "terbesar", "paling besar", "dominan", "paling sering")
+
+
+def is_number(value):
+  return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def is_saran_rows(value):
@@ -160,56 +168,138 @@ def is_saran_rows(value):
           and all(isinstance(item, dict) and SARAN_KEYS <= item.keys() for item in value))
 
 
-def start_phrase(days):
-  if not isinstance(days, (int, float)):
-    return ""
+def start_words(days):
+  """When to start, or None when Express did not send a usable day count."""
+  if not is_number(days):
+    return None
   if days < 0:
-    return ", sebaiknya mulai sekarang"
+    return "sekarang"
   if days == 0:
-    return ", mulai hari ini"
-  return f", mulai paling lambat {format_value(days)} hari lagi"
+    return "hari ini"
+  return f"paling lambat {format_value(days)} hari lagi"
 
 
-def saran_sentence(row, show_name):
+def whole_days(row):
+  return math.floor(row["cukupHari"]) if is_number(row.get("cukupHari")) else None
+
+
+def stock_words(row):
+  if not is_number(row.get("isi")):
+    return None
+  if row["isi"] <= 0:
+    return "isi gudang sudah habis"
+  words = f"isi gudang tinggal {format_value(row['isi'])} sachet"
+  days = whole_days(row)
+  return words + (f", cukup ±{format_value(days)} hari" if days is not None else "")
+
+
+def must_make(row):
+  return row.get("status") in TODO_STATUSES and is_number(row.get("perlu")) and row["perlu"] > 0
+
+
+def one_product_answer(row, pertanyaan):
+  name = row.get("nama") or ""
+  # Express redacts ingredient words even inside product names ("Jamu [bahan] Asam")
+  if not name or "[" in name:
+    name = ""
+  subject = name or "Racikan ini"
   status = row.get("status")
-  parts = [STATUS_LABELS.get(status, str(status))]
-  if status not in ("belum", "belum-hitung") and isinstance(row.get("isi"), (int, float)):
-    stock = f"Isi gudang {format_value(row['isi'])} sachet"
-    if isinstance(row.get("cukupHari"), (int, float)):
-      # whole days like the Beranda ("cukup ±8 hari"): the one number derived here
-      stock += f", cukup ±{format_value(math.floor(row['cukupHari']))} hari"
-    parts.append(stock)
-  if status in ("segera", "perlu") and isinstance(row.get("perlu"), (int, float)) and row["perlu"] > 0:
-    parts.append(f"perlu dibuat {format_value(row['perlu'])} sachet{start_phrase(row.get('mulaiDalamHari'))}")
-  elif status in ("aman", "rencana", "lebih"):
-    parts.append("Belum perlu dibuat")
-  sentence = ". ".join(part[0].upper() + part[1:] if i else part for i, part in enumerate(parts)) + "."
-  name = row.get("nama")
-  # Express redacts ingredient words even inside product names ("Jamu [bahan] Asam") and already
-  # starts the answer with the real name when one product was asked about.
-  if show_name and name:
-    return f"{name}: {sentence}"
-  return sentence
+  stock = stock_words(row)
+
+  if must_make(row):
+    amount = f"{format_value(row['perlu'])} sachet"
+    start = start_words(row.get("mulaiDalamHari"))
+    if "kapan" in pertanyaan and start:
+      first = f"{subject} sebaiknya mulai diproduksi {start}, perlu dibuat {amount}."
+    else:
+      first = f"{subject} perlu dibuat {amount}" + (f", mulai {start}" if start else "") + "."
+    reason = f"Alasannya, {stock}, jadi statusnya {STATUS_LABELS[status]}." if stock else ""
+    return " ".join(part for part in [first, reason] if part)
+  if status == "belum-hitung":
+    return f"Isi gudang {name or 'racikan ini'} belum dihitung, jadi saran produksinya belum bisa dibuat. Hitung isi gudang dulu di halaman Isi gudang."
+  if status == "belum":
+    return f"Perkiraan untuk {name or 'racikan ini'} belum ada, jadi saran produksinya belum bisa dibuat."
+  extra = {"lebih": "Stok sudah lebih dari yang bisa terjual sebelum masa simpan habis.",
+           "rencana": "Produksinya sudah direncanakan."}.get(status, "")
+  parts = [f"{subject} belum perlu dibuat sekarang.", (stock[0].upper() + stock[1:] + ".") if stock else "", extra]
+  return " ".join(part for part in parts if part)
 
 
-def build_saran_answer(rows):
-  ordered = sorted(rows, key=lambda r: STATUS_ORDER.index(r["status"]) if r.get("status") in STATUS_ORDER else len(STATUS_ORDER))
-  single = len(rows) == 1
-  show_name = not (single and "[" in str(rows[0].get("nama", "")))
-  lines = [f"• {saran_sentence(r, show_name)}" for r in ordered[:MAX_ITEMS]]
-  if len(rows) > MAX_ITEMS:
-    lines.append("• Masih ada racikan lain, lihat di Beranda.")  # no count: it would be a new number
-  return f"{SARAN_HEADER}\n" + "\n".join(lines) + f"\n\n{FOOTER}"
+def todo_order(row):
+  days = row.get("mulaiDalamHari")
+  return (TODO_STATUSES.index(row["status"]), days if is_number(days) else float("inf"))
 
 
-def build_template_answer(intent, konteks):
-  """(jawaban, sumber) built only from the konteks."""
+def list_answer(rows):
+  todo = sorted((row for row in rows if must_make(row)), key=todo_order)
+  lines = []
+  if todo:
+    lines.append("Yang perlu dibuat sekarang:")
+    for row in todo[:MAX_ITEMS]:
+      start = start_words(row.get("mulaiDalamHari"))
+      lines.append(f"• {row.get('nama') or 'Racikan'}: {format_value(row['perlu'])} sachet, {STATUS_LABELS[row['status']]}"
+                   + (f", mulai {start}" if start else ""))
+    if len(todo) > MAX_ITEMS:
+      lines.append("• Masih ada racikan lain, lihat di Beranda.")  # no count: it would be a new number
+  else:
+    lines.append("Tidak ada racikan yang perlu dibuat sekarang.")
+  uncounted = [row.get("nama") for row in rows if row.get("status") == "belum-hitung" and row.get("nama")]
+  if uncounted:
+    lines.append(f"Isi gudang {', '.join(uncounted[:MAX_ITEMS])} belum dihitung.")
+  return "\n".join(lines)
+
+
+def build_saran_answer(rows, pertanyaan=""):
+  question = pertanyaan.lower()
+  # Express sends one row when the question named a product; a "which ones" question still gets a list
+  is_one = len(rows) == 1 and not any(word in question for word in LIST_WORDS)
+  body = one_product_answer(rows[0], question) if is_one else list_answer(rows)
+  return f"{body}\n\n{SHORT_NOTE}"
+
+
+def is_business_rows(konteks):
+  rows = konteks.get("pesanan")
+  return (isinstance(rows, list) and isinstance(konteks.get("ringkasan"), dict)
+          and all(isinstance(item, dict) and {"pemesan", "total"} <= item.keys() for item in rows))
+
+
+def rupiah(value):
+  return "Rp" + format_value(int(round(value)))
+
+
+def build_business_answer(konteks, pertanyaan=""):
+  rows = [row for row in konteks["pesanan"] if is_number(row.get("total"))]
+  summary = konteks["ringkasan"]
+  if not rows:
+    return f"Belum ada pesanan pada periode ini.\n\n{SHORT_NOTE}"
+
+  per_customer = {}
+  for row in rows:
+    count, total = per_customer.get(row["pemesan"], (0, 0))
+    per_customer[row["pemesan"]] = (count + 1, total + row["total"])
+  top_name, (top_count, top_total) = max(per_customer.items(), key=lambda item: (item[1][1], item[1][0]))
+  top_line = f"Pemesan dengan nilai pesanan terbesar: {top_name}, {format_value(top_count)} nota senilai {rupiah(top_total)}."
+
+  nota = summary.get("nota") if is_number(summary.get("nota")) else len(rows)
+  omzet = summary.get("omzet") if is_number(summary.get("omzet")) else sum(row["total"] for row in rows)
+  unpaid = summary.get("piutang") if is_number(summary.get("piutang")) else 0
+  summary_line = f"Ada {format_value(nota)} nota senilai {rupiah(omzet)}" + (
+    f", dan {rupiah(unpaid)} belum dibayar." if unpaid > 0 else ".")
+
+  lines = [top_line, summary_line] if any(word in pertanyaan.lower() for word in TOP_WORDS) else [summary_line, top_line]
+  return "\n".join(lines) + f"\n\n{SHORT_NOTE}"
+
+
+def build_template_answer(intent, konteks, pertanyaan=""):
+  """(jawaban, sumber) built only from the konteks; the question picks what to say first."""
   konteks = konteks or {}
   if not has_data(konteks):
     return EMPTY_ANSWER, []
 
   if is_saran_rows(konteks.get("saran")):
-    return build_saran_answer(konteks["saran"]), sources_from_konteks(konteks)
+    return build_saran_answer(konteks["saran"], pertanyaan), sources_from_konteks(konteks)
+  if intent == "data_bisnis" and is_business_rows(konteks):
+    return build_business_answer(konteks, pertanyaan), sources_from_konteks(konteks)
 
   lines = []
   for key, value in konteks.items():

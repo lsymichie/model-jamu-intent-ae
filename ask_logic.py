@@ -61,7 +61,7 @@ def answer_question(pertanyaan, halaman, intent, konteks, call_llm, skor=None, s
     konteks = {"potongan": [{"judul": p["judul"], "isi": p["isi"]} for p in passages]}
 
   def template_result(guard=False):
-    jawaban, sumber = build_template_answer(intent, konteks)
+    jawaban, sumber = build_template_answer(intent, konteks, pertanyaan)
     return make_result(intent, skor, jawaban, sumber, "template", "template", guard)
 
   def llm_result(answer):
